@@ -327,24 +327,25 @@ App
 
 ### Color System
 ```javascript
-COLORS = ["#00d4ff", "#ff6b35", "#7fff6b", "#ffd700", "#ff4fd8"]  // per-ticker
-SECTOR_COLORS = { Tech: "#00d4ff", Finance: "#ffd700", Healthcare: "#7fff6b",
-                  Energy: "#ff6b35", Consumer: "#ff4fd8", ETF: "#aabbcc" }
+// "Depth chart" theme: graphite surfaces, one amber accent, a waterline in every risk chart
+ACCENT = "#e3a34f"  // primary action, selection, the one line that matters in a chart
+SEA    = "#4f9aa8"  // below the waterline (drawdown, below starting capital)
+LAND   = "#d3c3a0"  // above the waterline
+SERIES = ["#e3a34f", "#6fb1bd", "#d8d8dc", "#b58a78", "#8f9dc6", "#9db07c"]  // per portfolio position
 ```
 
 ### CSS Variables (in App.css)
 ```css
---bg: #070d18       --bg-2: #0d1421      --bg-3: #111c2e
---border: #1a2a3d   --border-2: #243448
---text: #c8d8e8     --text-dim: #5a7090  --text-mid: #8899aa
---accent: #00d4ff   --accent-2: #0088aa
---green: #2a9d6e    --red: #e05252       --gold: #d4a017
---mono: 'Space Mono', monospace
---sans: 'DM Sans', sans-serif
+--bg: #141415       --card: #19191b      --raised: #232325   --hover: #2b2b2e
+--hairline / --edge: text color at 8% / 14%
+--text: #ededed     --text-2: #a1a1a6    --text-3: #85858b
+--accent: #e3a34f   --on-accent: #1c1409
+--green: #4cc38a    --red: #ec6a6e       (gain and loss only)
+--mono: 'IBM Plex Mono'   --sans: 'IBM Plex Sans'
 ```
 
 ### Fonts
-Google Fonts: `Space Mono` (monospace, numbers/tickers) + `DM Sans` (body text)
+Google Fonts: `IBM Plex Mono` (table figures, tickers, axes) + `IBM Plex Sans` (everything else). Icons: `lucide-react`, 16px, 1.5 stroke.
 
 ---
 
