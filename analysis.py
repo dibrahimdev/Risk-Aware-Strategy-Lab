@@ -1,3 +1,5 @@
+import time
+
 import yfinance as yf
 import numpy as np
 import pandas as pd
@@ -5,6 +7,15 @@ import math
 
 
 #  PHASE 1 — FETCH DATA
+
+# Yahoo Finance is slow (one HTTP call per ticker) and rate-limits busy
+# clients. Price history doesn't change within a few minutes, so cache it.
+CACHE_TTL_SECONDS = 15 * 60
+_price_cache: dict[tuple[str, str], tuple[float, pd.DataFrame]] = {}
+
+
+def clear_cache() -> None:
+    _price_cache.clear()
 
 
 def _days_to_period(days: int) -> str:
@@ -26,17 +37,30 @@ def fetch_ticker_data(tickers: list[str], horizon_days: int = 252) -> dict:
     period    = _days_to_period(horizon_days)
     risk_info = {}
     failed    = []
+    now       = time.monotonic()
 
     for ticker in tickers:
-        stock = yf.Ticker(ticker)
-        data  = stock.history(period=period)
+        cached = _price_cache.get((ticker, period))
+        if cached and now - cached[0] < CACHE_TTL_SECONDS:
+            # Copy so a caller adding columns can't corrupt the cached frame
+            risk_info[ticker] = cached[1].copy()
+            continue
+
+        try:
+            data = yf.Ticker(ticker).history(period=period)
+        except Exception:
+            # Network error or rate limit: report the ticker as failed
+            # instead of crashing the whole request
+            failed.append(ticker)
+            continue
 
         if data.empty:
             failed.append(ticker)
             continue
 
         data['Daily Return'] = data['Close'].pct_change()
-        risk_info[ticker]    = data
+        _price_cache[(ticker, period)] = (now, data)
+        risk_info[ticker] = data.copy()
 
     return risk_info, failed
 
@@ -86,10 +110,13 @@ def backtest_ticker(ticker: str, data: pd.DataFrame, allocated_cash: float) -> d
               if strategy_returns.std() != 0 else None)
 
     # ── Sortino Ratio ─────────────────────────────────────────────────────────
-    downside     = strategy_returns[strategy_returns < 0]
-    downside_std = downside.std(ddof=0)
-    sortino      = (float(strategy_returns.mean() / downside_std * (252 ** 0.5))
-                    if downside_std != 0 and len(downside) > 0 else None)
+    # Downside deviation measures losses relative to 0 across ALL days:
+    # sqrt(mean(min(r, 0)^2)). Taking the std of only the negative days
+    # would measure how spread out the losses are around their own mean,
+    # which is a different (and smaller) number.
+    downside_dev = float(np.sqrt(np.mean(np.minimum(strategy_returns, 0) ** 2)))
+    sortino      = (float(strategy_returns.mean() / downside_dev * (252 ** 0.5))
+                    if downside_dev > 0 else None)
 
     # ── Trade simulation ──────────────────────────────────────────────────────
     cash         = allocated_cash
@@ -298,17 +325,21 @@ def run_monte_carlo(portfolio_daily: pd.Series, allocated_total: float,
     mc_mean = float(portfolio_daily.mean())
     mc_std  = float(portfolio_daily.std())
 
-    np.random.seed(42)
+    # Local generator with a fixed seed: same inputs always give the same
+    # chart, and no global random state is touched
+    rng = np.random.default_rng(42)
 
-    random_returns = np.random.normal(
+    random_returns = rng.normal(
         loc=mc_mean, scale=mc_std,
         size=(horizon_days, n_simulations)
     )
 
-    # Build price paths — shape: (horizon_days + 1, n_simulations)
-    price_paths    = np.ones((horizon_days + 1, n_simulations))
-    for t in range(1, horizon_days + 1):
-        price_paths[t] = price_paths[t - 1] * (1 + random_returns[t - 1])
+    # Build price paths — shape: (horizon_days + 1, n_simulations).
+    # Row 0 is the starting value 1.0; each later row compounds one day.
+    price_paths = np.vstack([
+        np.ones((1, n_simulations)),
+        np.cumprod(1 + random_returns, axis=0),
+    ])
 
     final_values = price_paths[-1] * allocated_total
 
@@ -348,7 +379,13 @@ def run_monte_carlo(portfolio_daily: pd.Series, allocated_total: float,
     }
 
     # Histogram data for the distribution chart 
-    hist_counts, hist_edges = np.histogram(final_values, bins=40)
+    # A near-constant portfolio (e.g. a T-bill ETF) produces final values
+    # that differ only by float noise; numpy can't split a ~1e-13 range
+    # into 40 bins and raises. Give the histogram a minimum $1 width.
+    lo, hi = float(final_values.min()), float(final_values.max())
+    if hi - lo < 1.0:
+        lo, hi = lo - 0.5, hi + 0.5
+    hist_counts, hist_edges = np.histogram(final_values, bins=40, range=(lo, hi))
     histogram = {
         "counts": hist_counts.tolist(),
         "edges":  [round(float(e), 2) for e in hist_edges.tolist()],

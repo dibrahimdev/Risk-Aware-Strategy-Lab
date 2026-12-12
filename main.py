@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import yfinance as yf
 import os
 from analysis import fetch_ticker_data, backtest_ticker, run_portfolio_risk, run_monte_carlo, run_optimiser
@@ -11,15 +11,28 @@ from analysis import fetch_ticker_data, backtest_ticker, run_portfolio_risk, run
 
 app = FastAPI(title="Risk-Aware Strategy Lab API")
 
-ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:3000"]
-if os.environ.get("FRONTEND_URL"):
-    ALLOWED_ORIGINS.append(os.environ["FRONTEND_URL"])
+DEV_ORIGINS = ["http://localhost:5173", "http://localhost:3000"]
+
+
+def parse_origins(raw: str | None) -> list[str]:
+    """
+    Turn the FRONTEND_URL env var into a list of exact origins.
+
+    Accepts a comma-separated list. Browsers send the Origin header with no
+    trailing slash, so "https://x.vercel.app/" would never match — strip it.
+    """
+    if not raw:
+        return []
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+
+
+ALLOWED_ORIGINS = DEV_ORIGINS + parse_origins(os.environ.get("FRONTEND_URL"))
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 #  CURATED STOCK UNIVERSE
@@ -90,8 +103,9 @@ def _quick_metrics(ticker: str, data) -> dict:
     max_drawdown = float(drawdown.min() * 100)
     sharpe       = (float(daily.mean() / daily.std() * (252 ** 0.5))
                     if daily.std() != 0 else None)
-    momentum_30d = (float((close.iloc[-1] - close.iloc[-30]) / close.iloc[-30] * 100)
-                    if len(close) >= 30 else None)
+    # iloc[-1] is the latest close, so 30 trading days earlier is iloc[-31]
+    momentum_30d = (float((close.iloc[-1] - close.iloc[-31]) / close.iloc[-31] * 100)
+                    if len(close) >= 31 else None)
 
     price_series = {
         str(date.date()): round(float(val), 2)
@@ -116,10 +130,11 @@ def _quick_metrics(ticker: str, data) -> dict:
 
 
 class RunRequest(BaseModel):
-    tickers:      list[str]
-    total_cash:   float
+    tickers:      list[str] = Field(min_length=1, max_length=20)
+    total_cash:   float = Field(gt=0, le=1e9)
     allocations:  dict[str, float]
-    horizon_days: int = 252
+    # 1 month to 5 years of trading days; also bounds Monte Carlo cost
+    horizon_days: int = Field(default=252, ge=21, le=1260)
 
 
 #  HEALTH CHECK
@@ -141,6 +156,10 @@ def get_screener():
                    for stocks in STOCK_UNIVERSE.values() for s in stocks}
 
     risk_info, failed = fetch_ticker_data(all_tickers)
+    if not risk_info:
+        # Every fetch failed: the data provider is down or rate-limiting us
+        raise HTTPException(status_code=503,
+            detail="Market data is temporarily unavailable. Try again in a minute.")
 
     results = []
     for sector, stocks in STOCK_UNIVERSE.items():
@@ -310,7 +329,7 @@ def run_analysis(req: RunRequest):
 
 
 class OptimiseRequest(BaseModel):
-    tickers: list[str]
+    tickers: list[str] = Field(min_length=2, max_length=20)
 
 @app.post("/api/optimise")
 def optimise_portfolio(req: OptimiseRequest):

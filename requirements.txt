@@ -1,6 +1,6 @@
-fastapi
-uvicorn
-yfinance
-pandas
-numpy
-scipy
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+yfinance==1.8.0
+pandas==3.1.2
+numpy==2.5.5
+scipy==1.18.1

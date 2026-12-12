@@ -1,0 +1,17 @@
+# Render Blueprint — deploys the FastAPI backend on the free plan.
+# The free plan sleeps after ~15 min idle; the first request then takes
+# up to a minute while the service wakes. The frontend shows a message
+# for that case.
+services:
+  - type: web
+    name: rasl-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      # Comma-separated list of frontend origins, e.g.
+      # https://risk-aware-strategy-lab.vercel.app
+      - key: FRONTEND_URL
+        sync: false
