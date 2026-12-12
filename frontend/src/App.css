@@ -1531,3 +1531,14 @@ body {
   letter-spacing: 0.05em;
   white-space: nowrap;
 }
+.btn-retry {
+  margin-top: 12px;
+  padding: 8px 18px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.btn-retry:hover { border-color: var(--accent); }

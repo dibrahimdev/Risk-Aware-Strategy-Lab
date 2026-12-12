@@ -80,7 +80,6 @@ function MiniPriceViz() {
   const days = Array.from({ length: 30 }, (_, i) => i);
   const price = [100,102,101,104,103,107,106,108,110,109,112,111,115,113,116,118,117,120,119,122,121,124,123,126,125,128,127,130,129,132];
   const ma7   = days.map((_, i) => i < 6 ? null : price.slice(i-6, i+1).reduce((a,b) => a+b,0)/7);
-  const ma30  = days.map((_, i) => i < 29 ? null : price.reduce((a,b) => a+b,0)/30);
   const w = 300, h = 100, minP = 98, maxP = 134;
   const px = i => (i / 29) * (w - 20) + 10;
   const py = v => h - 10 - ((v - minP) / (maxP - minP)) * (h - 20);
@@ -142,7 +141,7 @@ function MiniFanViz() {
 
 // ─── Screener ─────────────────────────────────────────────────────────────────
 
-function Screener({ stocks, sectors, onSelectStock, compareList, onToggleCompare, portfolio, loading, onSearchFetch, extraStocks }) {
+function Screener({ stocks, sectors, onSelectStock, compareList, onToggleCompare, portfolio, loading, slowStart, loadError, onRetry, onSearchFetch, extraStocks }) {
   const [activeSector, setActiveSector] = useState("All");
   const [sortKey, setSortKey]           = useState("bnh_return");
   const [sortDir, setSortDir]           = useState(-1);
@@ -172,7 +171,6 @@ function Screener({ stocks, sectors, onSelectStock, compareList, onToggleCompare
   });
 
   const queryUpper    = query.trim().toUpperCase();
-  const alreadyInList = queryUpper && allStocks.some(s => s.ticker === queryUpper);
 
   const filtered = allStocks
     .filter(s => {
@@ -249,7 +247,7 @@ function handleQueryChange(val) {
     try {
       await onSearchFetch(ticker);
       setActiveSector("All");
-    } catch (e) {
+    } catch {
       setSearchError(`Could not load data for ${ticker}.`);
     } finally {
       setSearching(false);
@@ -338,11 +336,20 @@ function handleQueryChange(val) {
         ))}
       </div>
 
-      {loading ? (
+      {loadError ? (
+        <div className="screener-loading">
+          <p>{loadError}</p>
+          <button className="btn-retry" onClick={onRetry}>Try again</button>
+        </div>
+      ) : loading ? (
         <div className="screener-loading">
           <div className="loading-spinner" />
-          <p>Fetching 1-year data for all stocks…</p>
-          <p className="loading-sub">This takes about 20 seconds on first load</p>
+          <p>{slowStart ? "Waking up the server…" : "Fetching 1-year data for all stocks…"}</p>
+          <p className="loading-sub">
+            {slowStart
+              ? "The free hosting plan sleeps when idle. The first visit can take up to a minute."
+              : "This takes about 20 seconds on first load"}
+          </p>
         </div>
       ) : (
         <div className="table-wrap">
@@ -425,8 +432,9 @@ function StockModal({ ticker, name, sector, onClose, onAdd, inPortfolio }) {
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState(null);
 
+  // The parent remounts this component per ticker (key={ticker}),
+  // so state always starts fresh and needs no reset here
   useEffect(() => {
-    setLoading(true); setData(null); setError(null);
     axios.get(`${API}/api/stock/${ticker}`)
       .then(r => setData(r.data.stock))
       .catch(() => setError("Failed to load stock data."))
@@ -636,7 +644,7 @@ function PortfolioBuilder({ portfolio, onUpdateAlloc, onRemove, onEqualSplit, on
       setOptimError(null);
       prevTickerCount.current = tickers.length;
     }
-  }, [tickers.length]);
+  }, [tickers.length, setOptimData]);
 
   async function handleOptimise() {
     setOptimLoading(true);
@@ -1229,12 +1237,25 @@ export default function App() {
   const [runLoading, setRunLoading]       = useState(false);
   const [runError, setRunError]           = useState(null);
 
-  useEffect(() => {
-    axios.get(`${API}/api/screener`)
+  const [screenerSlow, setScreenerSlow]   = useState(false);
+  const [screenerError, setScreenerError] = useState(null);
+
+  function loadScreener() {
+    setScreenerLoading(true);
+    setScreenerError(null);
+    setScreenerSlow(false);
+    // If nothing comes back in 5 s the backend is probably cold-starting
+    const slowTimer = setTimeout(() => setScreenerSlow(true), 5000);
+    axios.get(`${API}/api/screener`, { timeout: 120000 })
       .then(r => setScreenerData({ stocks: r.data.stocks, sectors: r.data.sectors }))
-      .catch(() => {})
-      .finally(() => setScreenerLoading(false));
-  }, []);
+      .catch(err => setScreenerError(
+        err.response?.data?.detail
+          || "Couldn't reach the analysis server. It may still be starting up."
+      ))
+      .finally(() => { clearTimeout(slowTimer); setScreenerLoading(false); });
+  }
+
+  useEffect(() => { loadScreener(); }, []);
 
   // Fetch a ticker that isn't in our curated list and add it to extraStocks
   async function handleSearchFetch(ticker) {
@@ -1386,6 +1407,9 @@ export default function App() {
               onToggleCompare={toggleCompare}
               portfolio={portfolio}
               loading={screenerLoading}
+              slowStart={screenerSlow}
+              loadError={screenerError}
+              onRetry={loadScreener}
               onSearchFetch={handleSearchFetch}
             />
             {runError && <div className="error-msg" style={{ marginTop: 16 }}>{runError}</div>}
@@ -1420,6 +1444,7 @@ export default function App() {
         const stock = allStocks.find(s => s.ticker === modalTicker);
         return (
           <StockModal
+            key={modalTicker}
             ticker={modalTicker}
             name={stock?.name ?? ""}
             sector={stock?.sector ?? ""}
