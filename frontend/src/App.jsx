@@ -181,9 +181,11 @@ function Screener({ stocks, sectors, onSelectStock, compareList, onToggleCompare
       return sectorMatch && searchMatch;
     })
     .sort((a, b) => {
-      const av = a[sortKey] ?? -Infinity;
-      const bv = b[sortKey] ?? -Infinity;
-      return sortDir * (bv - av);
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      // Missing values stay at the bottom in both directions
+      if (av == null || bv == null) return (av == null) - (bv == null);
+      return sortDir * (av - bv);  // -1 = highest first
     });
 
 function handleQueryChange(val) {
@@ -546,8 +548,10 @@ function ComparePanel({ compareList, allStocks, onClear }) {
   ];
 
   function isBest(key, val) {
+    if (key === "current_price" || val == null) return false;  // a higher share price isn't better
     const vals = stocks.map(s => s[key]).filter(v => v != null);
-    if (key === "volatility" || key === "max_drawdown") return val === Math.min(...vals);
+    if (key === "volatility") return val === Math.min(...vals);
+    // max_drawdown is negative, so the shallowest drop is the max
     return val === Math.max(...vals);
   }
 
@@ -566,8 +570,8 @@ function ComparePanel({ compareList, allStocks, onClear }) {
           </div>
         ))}
         {metrics.map(m => (
-          <>
-            <div key={m.label} className="compare-cell label-cell">{m.label}</div>
+          <React.Fragment key={m.label}>
+            <div className="compare-cell label-cell">{m.label}</div>
             {stocks.map((s, i) => {
               const val  = s[m.key];
               const best = isBest(m.key, val);
@@ -578,7 +582,7 @@ function ComparePanel({ compareList, allStocks, onClear }) {
                 </div>
               );
             })}
-          </>
+          </React.Fragment>
         ))}
         <div className="compare-cell label-cell">Trend</div>
         {stocks.map((s, i) => (
@@ -960,14 +964,14 @@ function CorrelationMatrix({ correlation }) {
       <div className="corr-cell header" />
       {tickers.map(t => <div key={t} className="corr-cell header">{t}</div>)}
       {tickers.map((row, i) => (
-        <>
-          <div key={row} className="corr-cell header">{row}</div>
+        <React.Fragment key={row}>
+          <div className="corr-cell header">{row}</div>
           {tickers.map((col, j) => (
             <div key={col} className="corr-cell value" style={{ background: cellColor(vals[i][j]) }}>
               {vals[i][j].toFixed(2)}
             </div>
           ))}
-        </>
+        </React.Fragment>
       ))}
     </div>
   );
