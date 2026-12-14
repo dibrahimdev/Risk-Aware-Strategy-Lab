@@ -86,11 +86,12 @@ function SparkLine({ priceSeries }) {
   const vals = Object.values(priceSeries || {}).filter(v => v != null);
   if (vals.length < 2) return null;
   const min = Math.min(...vals), span = Math.max(...vals) - min || 1;
+  const trend = vals.at(-1) >= vals[0] ? "positive" : "negative";
   const points = vals
     .map((v, i) => `${(i / (vals.length - 1)) * 84},${26 - ((v - min) / span) * 24}`)
     .join(" ");
   return (
-    <svg className="sparkline" viewBox="0 0 84 28" width="84" height="28" aria-hidden="true">
+    <svg className={`sparkline sparkline-${trend}`} viewBox="0 0 84 28" width="84" height="28" aria-hidden="true">
       <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
     </svg>
   );
