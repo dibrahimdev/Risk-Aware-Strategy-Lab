@@ -167,3 +167,46 @@ def test_cached_frame_is_not_shared_with_callers(monkeypatch):
     info["AAPL"]["Close"] = 0.0
     again, _ = analysis.fetch_ticker_data(["AAPL"])
     assert (again["AAPL"]["Close"] > 0).all()
+
+
+# ── Cleaning downloaded prices ────────────────────────────────────────────
+
+def _serve(monkeypatch, frames):
+    """Make yf.Ticker(t).history() return the frame prepared for t."""
+    class Stub:
+        def __init__(self, ticker):
+            self.ticker = ticker
+
+        def history(self, period):
+            return frames[self.ticker].copy()
+
+    monkeypatch.setattr(analysis.yf, "Ticker", Stub)
+
+
+def test_day_without_a_closing_price_is_dropped(monkeypatch):
+    prices = random_walk(1, n=80)[["Close"]]
+    prices.iloc[0, 0] = np.nan
+    _serve(monkeypatch, {"TSM": prices})
+
+    data, failed = analysis.fetch_ticker_data(["TSM"])
+    assert failed == []
+    assert len(data["TSM"]) == 79
+
+    result = analysis.backtest_ticker("TSM", data["TSM"], 1000.0)
+    assert result["benchmark_return"] is not None
+    assert all(np.isfinite(v) for v in result["price_series"].values())
+
+
+def test_markets_in_different_timezones_line_up_by_date(monkeypatch):
+    new_york = random_walk(1, n=80)[["Close"]]
+    london = random_walk(2, n=80)[["Close"]]
+    london.index = london.index.tz_localize(None).tz_localize("Europe/London")
+    _serve(monkeypatch, {"AAPL": new_york, "VOD.L": london})
+
+    data, _ = analysis.fetch_ticker_data(["AAPL", "VOD.L"])
+    results = [analysis.backtest_ticker(t, data[t], 500.0) for t in data]
+    portfolio = analysis.run_portfolio_risk(results, {"AAPL": 0.5, "VOD.L": 0.5})
+    assert len(portfolio["portfolio_daily"]) == 79
+
+    optimised = analysis.run_optimiser(data, ["AAPL", "VOD.L"])
+    assert np.isfinite(optimised["max_sharpe"]["sharpe"])

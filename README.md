@@ -65,7 +65,7 @@ npm run dev                                          # http://localhost:5173
 pytest -q
 ```
 
-24 tests run without network access — Yahoo Finance is replaced with seeded
+26 tests run without network access — Yahoo Finance is replaced with seeded
 fake price data. CI (GitHub Actions) runs them plus the frontend lint and build
 on every push.
 

@@ -58,6 +58,15 @@ def fetch_ticker_data(tickers: list[str], horizon_days: int = 252) -> dict:
             failed.append(ticker)
             continue
 
+        # Yahoo sometimes returns a day with no closing price
+        data = data.dropna(subset=['Close'])
+        if data.empty:
+            failed.append(ticker)
+            continue
+
+        # Keep only the calendar date, so different markets line up
+        data.index = data.index.tz_localize(None).normalize()
+
         data['Daily Return'] = data['Close'].pct_change()
         _price_cache[(ticker, period)] = (now, data)
         risk_info[ticker] = data.copy()
